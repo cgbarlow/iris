@@ -340,3 +340,35 @@ class TestIfMatchHeader:
             {"set_id": "s-1", "description": "x"},
         )
         assert "If-Match" not in put_route.calls[0].request.headers
+
+
+class TestUpdateElements:
+    """ADR-261: the bulk tool forwards each item as given. It must not
+    fill in keys the caller left out, because the backend now reads a
+    missing key as "keep the stored value"."""
+
+    @pytest.mark.asyncio
+    async def test_items_forwarded_without_added_keys(
+        self, client: IrisClient, respx_mock: respx.Router,
+    ) -> None:
+        route = respx_mock.post(f"{BASE}/api/batch/elements/update").mock(
+            return_value=httpx.Response(200, json={
+                "succeeded": 1, "failed": 0, "errors": [], "ids": ["e-1"],
+            }),
+        )
+        item = {
+            "element_id": "e-1", "expected_version": 3,
+            "name": "Renamed", "change_summary": "rename",
+            "data": {"k": "v"},
+        }
+        await tools.dispatch("update_elements", client, {"updates": [item]})
+        sent = json.loads(route.calls[0].request.content)
+        assert sent == {"updates": [item]}
+        assert "description" not in sent["updates"][0]
+
+    def test_description_says_omitted_fields_are_kept(self) -> None:
+        defs = {t.name: t for t in tools.tool_definitions()}
+        tool = defs["update_elements"]
+        items_doc = tool.inputSchema["properties"]["updates"]["description"]
+        assert "keeps its stored value" in items_doc
+        assert "(required)" not in items_doc

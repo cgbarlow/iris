@@ -461,6 +461,38 @@ async def batch_create_relationships(
     }
 
 
+# ADR-261: fields of a batch element update that keep their stored value
+# when the item leaves the key out.
+_ELEMENT_KEEP_WHEN_OMITTED = ("name", "description", "data", "metadata")
+
+
+async def _merge_with_current_element(
+    db: DatabasePort, element_id: str, item: dict[str, Any],
+) -> dict[str, Any]:
+    """The name, description, data and metadata to write for one batch item.
+
+    A key present in ``item`` wins, including an explicit ``null``. A
+    missing key takes the element's current value. ``name`` must end up
+    non-empty and ``data`` falls back to ``{}``.
+    """
+    from app.elements.service import get_element  # noqa: PLC0415
+
+    current: dict[str, Any] = {}
+    if any(k not in item for k in _ELEMENT_KEEP_WHEN_OMITTED):
+        found = await get_element(db, element_id)
+        if found is None:
+            raise ValueError(f"Element {element_id} not found")
+        current = dict(found)
+    merged = {
+        k: item[k] if k in item else current.get(k)
+        for k in _ELEMENT_KEEP_WHEN_OMITTED
+    }
+    if not merged["name"]:
+        raise ValueError("name cannot be empty")
+    merged["data"] = merged["data"] or {}
+    return merged
+
+
 async def batch_update_elements(
     db: DatabasePort,
     updates: list[dict[str, Any]],
@@ -490,14 +522,14 @@ async def batch_update_elements(
                 raise ValueError("expected_version is required")
             await _require_writable(db, user, await collection_of_element(db, element_id))
 
+            # ADR-261: a key missing from the item keeps the stored value.
+            # This used to default to None / {} and wipe the field.
+            fields = await _merge_with_current_element(db, element_id, item)
             update_kwargs: dict[str, Any] = {
-                "name": item["name"],
-                "description": item.get("description"),
-                "data": item.get("data") or {},
+                **fields,
                 "change_summary": item.get("change_summary"),
                 "updated_by": user["id"],
                 "expected_version": int(expected_version),
-                "metadata": item.get("metadata"),
             }
             # Tri-state package_id: only forward when the client
             # explicitly included the key (which exclude_unset captures).

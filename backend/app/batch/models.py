@@ -77,11 +77,19 @@ class BatchElementUpdateItem(BaseModel):
     ``package_id`` is tri-state: omit to leave untouched, send null to
     clear, send a UUID to set (uses the same _UNSET sentinel as
     ElementUpdate).
+
+    ADR-261: ``name``, ``description``, ``data`` and ``metadata`` keep
+    their stored value when the key is missing from the item, the same
+    as a single ``update_element``. The router dumps items with
+    ``exclude_unset`` so the service can tell a missing key from an
+    explicit ``null``. ``null`` clears ``description`` and ``metadata``
+    and ``{}`` clears ``data``. ``name`` cannot be cleared: a ``null``
+    name fails that item.
     """
 
     element_id: str
     expected_version: int = Field(ge=1)
-    name: str = Field(min_length=1, max_length=255)
+    name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     data: dict[str, Any] = Field(default_factory=dict)
     change_summary: str | None = None
