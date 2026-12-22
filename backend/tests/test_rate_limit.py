@@ -216,3 +216,80 @@ class TestAnonAIRateLimit:
         # General (non-AI) read endpoint should still be fine
         resp = await anon_ai_client.get("/api/collections")
         assert resp.status_code != 429
+
+
+@pytest.fixture
+def anon_media_app_config(tmp_path: Path) -> AppConfig:
+    """Tiny anon and anon_media buckets so both can be exhausted quickly."""
+    return AppConfig(
+        debug=True,
+        cors_origins=["http://localhost:5173"],
+        database=DatabaseConfig(data_dir=str(tmp_path / "data")),
+        auth=AuthConfig(
+            jwt_secret="test-secret-key-that-is-at-least-32-bytes-long-for-hs256",
+            argon2_time_cost=1,
+            argon2_memory_cost=8192,
+            argon2_parallelism=1,
+        ),
+        rate_limit_anon=3,
+        rate_limit_anon_media=5,
+    )
+
+
+@pytest.fixture
+async def anon_media_client(
+    anon_media_app_config: AppConfig,
+) -> AsyncIterator[httpx.AsyncClient]:
+    application = create_app(anon_media_app_config)
+    db_manager = DatabaseManager(anon_media_app_config)
+    await initialize_databases(db_manager)
+    application.state.db_manager = db_manager
+    transport = httpx.ASGITransport(app=application)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test"
+    ) as c:
+        yield c
+    await db_manager.close()
+
+
+class TestAnonMediaRateLimit:
+    """ADR-262: anonymous image reads use their own bucket, so a static
+    site build that reads every element's images is not throttled by the
+    small ``anon`` bucket, and does not use it up."""
+
+    async def test_image_reads_not_blocked_by_exhausted_anon(
+        self, anon_media_client: httpx.AsyncClient,
+    ) -> None:
+        for _ in range(3):
+            await anon_media_client.get("/api/collections")
+        assert (await anon_media_client.get("/api/collections")).status_code == 429
+        for path in ("/api/images/missing", "/api/element/missing/images"):
+            resp = await anon_media_client.get(path)
+            assert resp.status_code != 429, path
+
+    async def test_image_reads_do_not_use_up_anon(
+        self, anon_media_client: httpx.AsyncClient,
+    ) -> None:
+        for _ in range(5):
+            await anon_media_client.get("/api/images/missing")
+        assert (await anon_media_client.get("/api/collections")).status_code != 429
+
+    async def test_anon_media_blocks_over_its_own_limit(
+        self, anon_media_client: httpx.AsyncClient,
+    ) -> None:
+        for _ in range(5):
+            resp = await anon_media_client.get("/api/images/missing")
+            assert resp.status_code != 429
+        resp = await anon_media_client.get("/api/element/missing/images")
+        assert resp.status_code == 429
+        assert resp.headers["Retry-After"] == "60"
+
+
+class TestAnonMediaConfig:
+    def test_default_is_300(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("IRIS_RATE_LIMIT_ANON_MEDIA", raising=False)
+        assert AppConfig().rate_limit_anon_media == 300
+
+    def test_env_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("IRIS_RATE_LIMIT_ANON_MEDIA", "42")
+        assert AppConfig().rate_limit_anon_media == 42

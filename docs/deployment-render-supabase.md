@@ -200,6 +200,8 @@ Default rate limits are defined in `backend/app/config.py`. Override only if you
 | `IRIS_RATE_LIMIT_LOGIN` | `10` | Failed-login attempts allowed per IP per 60-second sliding window. |
 | `IRIS_RATE_LIMIT_REFRESH` | `30` | Token refresh requests per IP per 60 seconds. |
 | `IRIS_RATE_LIMIT_GENERAL` | `1000` | All other API calls per IP per 60 seconds. |
+| `IRIS_RATE_LIMIT_ANON` | `30` | Other anonymous (signed-out) requests per IP per 60 seconds (ADR-129). |
+| `IRIS_RATE_LIMIT_ANON_MEDIA` | `300` | Anonymous image reads per IP per 60 seconds: `GET /api/images/{image_id}` and `GET /api/{entity_type}/{entity_id}/images` (ADR-262). Separate from `ANON` so a page or a static-site build that loads many images is not throttled. |
 | `IRIS_RATE_LIMIT_ANON_AI` | `10` | Anonymous Ask AI requests per IP per **60-minute** window (ADR-123). Separate bucket from `GENERAL` so unauthenticated AI usage is bounded without throttling signed-in users. |
 
 ### Custom domains (optional)

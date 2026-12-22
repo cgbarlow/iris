@@ -54,16 +54,17 @@ curl https://iris.example.com/api/search?q=payment \
   -H "Authorization: Bearer iris_pat_abc12345_..."
 ```
 
-## Rate limits (ADR-129)
+## Rate limits (ADR-129, ADR-262)
 
-Six buckets, each with an independent sliding window. Exceeding one
+Seven buckets, each with an independent sliding window. Exceeding one
 bucket never blocks requests in another:
 
 | Bucket | Who | Default | Window | Env override |
 |---|---|---|---|---|
 | `login` | `POST /api/auth/login` | 10 | 60 s | `IRIS_RATE_LIMIT_LOGIN` |
 | `refresh` | `POST /api/auth/refresh` | 30 | 60 s | `IRIS_RATE_LIMIT_REFRESH` |
-| `anon_ai` | Anonymous on `/api/ai/*` | 10 | 3600 s | `IRIS_RATE_LIMIT_ANON_AI` |
+| `anon_ai` | Anonymous `/api/ai/ask` and `/api/ai/sets/{set_id}/ask` | 10 | 3600 s | `IRIS_RATE_LIMIT_ANON_AI` |
+| `anon_media` | Anonymous `GET /api/images/{image_id}` and `GET /api/{entity_type}/{entity_id}/images` | 300 | 60 s | `IRIS_RATE_LIMIT_ANON_MEDIA` |
 | `anon` | Other anonymous | 30 | 60 s | `IRIS_RATE_LIMIT_ANON` |
 | `pat` | PAT (`Bearer iris_pat_…`) | 60 | 60 s | `IRIS_RATE_LIMIT_PAT` |
 | `general` | JWT (any other Bearer) | 1000 | 60 s | `IRIS_RATE_LIMIT_GENERAL` |
