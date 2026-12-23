@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.52.5] - 2026-12-23
+
+### Fixed
+
+- **Bulk element updates keep the fields they leave out (ADR-261).** MCP
+  `update_elements`, CLI `iris update elements` and
+  `POST /api/batch/elements/update` wrote a missing `description` or
+  `metadata` as empty, and a missing `data` as `{}`. An edit that sent only
+  names and data wiped every description. A field left out of an item now
+  keeps its stored value, as with `update_element`. Send `null` to clear
+  `description`, `metadata` or `package_id`, and `{}` to clear `data`.
+
+### Changed
+
+- `name` is optional on a bulk update item. A `null` name fails that item.
+
 ## [6.52.4] - 2026-10-05
 
 ### Fixed

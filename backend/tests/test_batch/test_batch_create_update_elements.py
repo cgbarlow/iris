@@ -233,3 +233,188 @@ class TestBatchUpdateElements:
             headers=h,
         )
         assert resp.status_code == 422
+
+
+async def _create_full_element(
+    c: httpx.AsyncClient, h: dict, set_id: str,
+) -> dict:
+    """An element with a name, description, data and metadata, so each
+    test can tell which fields a batch update kept."""
+    r = await c.post(
+        "/api/elements",
+        json={
+            "element_type": "component",
+            "name": "Full",
+            "description": "Keep me",
+            "data": {"colour": "blue"},
+            "metadata": {"stereotype": "service"},
+            "set_id": set_id,
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def _batch_update(
+    c: httpx.AsyncClient, h: dict, item: dict,
+) -> dict:
+    resp = await c.post(
+        "/api/batch/elements/update", json={"updates": [item]}, headers=h,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["succeeded"] == 1, body
+    return body
+
+
+class TestBatchUpdateKeepsOmittedFields:
+    """ADR-261: a key missing from a batch update item leaves the stored
+    value alone, the same as a single ``update_element``. An explicit
+    ``null`` (or ``{}`` for data) still clears."""
+
+    async def test_omitted_description_is_kept(
+        self, client: httpx.AsyncClient,
+    ) -> None:
+        # The reported case: name + change_summary + data, no description.
+        h = await _auth(client)
+        set_id = await _create_set(client, h)
+        el = await _create_full_element(client, h, set_id)
+
+        await _batch_update(client, h, {
+            "element_id": el["id"],
+            "expected_version": el["current_version"],
+            "name": "Renamed",
+            "change_summary": "rename",
+            "data": {"colour": "red"},
+        })
+
+        fresh = (await client.get(f"/api/elements/{el['id']}", headers=h)).json()
+        assert fresh["name"] == "Renamed"
+        assert fresh["data"] == {"colour": "red"}
+        assert fresh["description"] == "Keep me"
+        assert fresh["metadata"] == {"stereotype": "service"}
+
+    async def test_omitted_data_and_metadata_are_kept(
+        self, client: httpx.AsyncClient,
+    ) -> None:
+        h = await _auth(client)
+        set_id = await _create_set(client, h)
+        el = await _create_full_element(client, h, set_id)
+
+        await _batch_update(client, h, {
+            "element_id": el["id"],
+            "expected_version": el["current_version"],
+            "description": "New description",
+        })
+
+        fresh = (await client.get(f"/api/elements/{el['id']}", headers=h)).json()
+        assert fresh["name"] == "Full"
+        assert fresh["description"] == "New description"
+        assert fresh["data"] == {"colour": "blue"}
+        assert fresh["metadata"] == {"stereotype": "service"}
+        assert fresh["current_version"] == el["current_version"] + 1
+
+    async def test_explicit_null_and_empty_still_clear(
+        self, client: httpx.AsyncClient,
+    ) -> None:
+        h = await _auth(client)
+        set_id = await _create_set(client, h)
+        el = await _create_full_element(client, h, set_id)
+
+        await _batch_update(client, h, {
+            "element_id": el["id"],
+            "expected_version": el["current_version"],
+            "name": "Full",
+            "description": None,
+            "data": {},
+            "metadata": None,
+        })
+
+        fresh = (await client.get(f"/api/elements/{el['id']}", headers=h)).json()
+        assert fresh["description"] is None
+        assert fresh["data"] == {}
+        assert fresh["metadata"] is None
+
+    async def test_empty_string_description_clears(
+        self, client: httpx.AsyncClient,
+    ) -> None:
+        h = await _auth(client)
+        set_id = await _create_set(client, h)
+        el = await _create_full_element(client, h, set_id)
+
+        await _batch_update(client, h, {
+            "element_id": el["id"],
+            "expected_version": el["current_version"],
+            "name": "Full",
+            "description": "",
+        })
+
+        fresh = (await client.get(f"/api/elements/{el['id']}", headers=h)).json()
+        assert fresh["description"] in ("", None)
+        assert fresh["data"] == {"colour": "blue"}
+
+    async def test_explicit_null_name_is_a_per_item_failure(
+        self, client: httpx.AsyncClient,
+    ) -> None:
+        h = await _auth(client)
+        set_id = await _create_set(client, h)
+        el = await _create_full_element(client, h, set_id)
+
+        resp = await client.post(
+            "/api/batch/elements/update",
+            json={"updates": [{
+                "element_id": el["id"],
+                "expected_version": el["current_version"],
+                "name": None,
+            }]},
+            headers=h,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["succeeded"] == 0
+        assert body["failed"] == 1
+        fresh = (await client.get(f"/api/elements/{el['id']}", headers=h)).json()
+        assert fresh["name"] == "Full"
+
+    async def test_package_id_tri_state_unchanged(
+        self, client: httpx.AsyncClient,
+    ) -> None:
+        h = await _auth(client)
+        set_id = await _create_set(client, h)
+        pkg = (await client.post(
+            "/api/packages",
+            json={"name": "P", "set_id": set_id},
+            headers=h,
+        )).json()
+        el = await _create_full_element(client, h, set_id)
+
+        # uuid sets it
+        await _batch_update(client, h, {
+            "element_id": el["id"],
+            "expected_version": el["current_version"],
+            "package_id": pkg["id"],
+        })
+        fresh = (await client.get(f"/api/elements/{el['id']}", headers=h)).json()
+        assert fresh["package_id"] == pkg["id"]
+        assert fresh["description"] == "Keep me"
+
+        # omitted leaves it
+        await _batch_update(client, h, {
+            "element_id": el["id"],
+            "expected_version": fresh["current_version"],
+            "name": "Still in package",
+        })
+        fresh = (await client.get(f"/api/elements/{el['id']}", headers=h)).json()
+        assert fresh["package_id"] == pkg["id"]
+
+        # null clears it
+        await _batch_update(client, h, {
+            "element_id": el["id"],
+            "expected_version": fresh["current_version"],
+            "package_id": None,
+        })
+        fresh = (await client.get(f"/api/elements/{el['id']}", headers=h)).json()
+        assert fresh["package_id"] is None
+        assert fresh["name"] == "Still in package"
+        assert fresh["description"] == "Keep me"

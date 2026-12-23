@@ -390,3 +390,55 @@ class TestSetUpdateEndToEnd:
             )
             assert moved["collection_id"] is None
             assert moved["description"] == "edited"
+
+
+class TestUpdateElementsEndToEnd:
+    """ADR-261: MCP `update_elements` against a real backend. An item
+    with name, change_summary and data but no description keeps the
+    element's description, as `update_element` does."""
+
+    @pytest.mark.asyncio
+    async def test_bulk_update_keeps_omitted_description(
+        self, backend_transport: httpx.ASGITransport,
+    ) -> None:
+        from iris_client import IrisClient
+        from iris_mcp import tools
+
+        base, pat = await _setup_admin_and_pat(backend_transport)
+
+        async with IrisClient(url=base, token=pat, transport=backend_transport) as client:
+            set_id = (await client._request(
+                "POST", "/api/sets", json={"name": "Bulk"},
+            )).json()["id"]
+            elements = [
+                (await client._request("POST", "/api/elements", json={
+                    "element_type": "component", "name": f"E{i}",
+                    "description": f"Description {i}",
+                    "data": {"n": i}, "set_id": set_id,
+                })).json()
+                for i in range(2)
+            ]
+
+            out = await tools.dispatch("update_elements", client, {
+                "updates": [
+                    {
+                        "element_id": el["id"],
+                        "expected_version": el["current_version"],
+                        "name": f"Renamed {i}",
+                        "change_summary": "rename",
+                        "data": {"n": i, "tagged": True},
+                    }
+                    for i, el in enumerate(elements)
+                ],
+            })
+            result = json.loads(out[0].text)
+            assert result["succeeded"] == 2, result
+
+            for i, el in enumerate(elements):
+                out = await tools.dispatch(
+                    "get_element", client, {"element_id": el["id"]},
+                )
+                fetched = json.loads(out[0].text)
+                assert fetched["name"] == f"Renamed {i}"
+                assert fetched["data"] == {"n": i, "tagged": True}
+                assert fetched["description"] == f"Description {i}"

@@ -1929,7 +1929,9 @@ TOOLS: list[Tool] = [
             "ADR-200). Each item carries its own element_id + "
             "expected_version (per-item optimistic concurrency); "
             "version conflicts surface as per-item failures, not a "
-            "whole-batch 409. Response is a BatchResultWithIds envelope."
+            "whole-batch 409. Fields left out of an item are kept, as "
+            "with update_element. Response is a BatchResultWithIds "
+            "envelope."
         ),
         input_schema=_schema({
             "updates": (
@@ -1944,9 +1946,13 @@ TOOLS: list[Tool] = [
                     "description": (
                         "List of element update payloads. Each item "
                         "needs element_id and expected_version, plus "
-                        "the same fields as update_element: name "
-                        "(required), description, data, change_summary, "
-                        "metadata, package_id (tri-state: omit/null/uuid)."
+                        "any of the fields update_element takes: name, "
+                        "description, data, change_summary, metadata, "
+                        "package_id. A field left out of an item keeps "
+                        "its stored value (ADR-261). Send null to clear "
+                        "description, metadata or package_id, and {} to "
+                        "clear data. package_id is tri-state: "
+                        "omit/null/uuid."
                     ),
                 },
                 True,
