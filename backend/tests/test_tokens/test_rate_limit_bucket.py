@@ -11,13 +11,13 @@ from starlette.requests import Request
 from app.middleware.rate_limit import _get_rate_category
 
 
-def _req(path: str, auth: str | None = None) -> Request:
+def _req(path: str, auth: str | None = None, method: str = "GET") -> Request:
     headers: list[tuple[bytes, bytes]] = []
     if auth is not None:
         headers.append((b"authorization", auth.encode()))
     scope = {
         "type": "http",
-        "method": "GET",
+        "method": method,
         "path": path,
         "raw_path": path.encode(),
         "headers": headers,
@@ -73,4 +73,47 @@ class TestCategoriser:
         assert (
             _get_rate_category(_req("/api/ai/ask", auth="Bearer iris_pat_x"))
             == "pat"
+        )
+
+
+class TestAnonMediaBucket:
+    """ADR-262: anonymous GETs of an entity's image list and of image
+    bytes get their own ``anon_media`` bucket."""
+
+    def test_image_bytes_use_anon_media(self) -> None:
+        assert _get_rate_category(_req("/api/images/img-1")) == "anon_media"
+
+    def test_entity_image_lists_use_anon_media(self) -> None:
+        for entity_type in ("collection", "set", "package", "diagram", "element"):
+            path = f"/api/{entity_type}/abc-123/images"
+            assert _get_rate_category(_req(path)) == "anon_media", path
+
+    def test_only_get_is_anon_media(self) -> None:
+        for method in ("POST", "PUT", "DELETE", "PATCH", "HEAD"):
+            assert _get_rate_category(_req("/api/images/img-1", method=method)) == "anon", method
+            assert (
+                _get_rate_category(_req("/api/element/abc/images", method=method))
+                == "anon"
+            ), method
+
+    def test_other_image_paths_stay_anon(self) -> None:
+        for path in (
+            "/api/images",
+            "/api/images/img-1/extra",
+            "/api/element/abc/images/attach",
+            "/api/element/abc/images/att-1",
+            "/api/elements/abc/images",
+            "/api/widget/abc/images",
+            "/api/element/abc",
+        ):
+            assert _get_rate_category(_req(path)) == "anon", path
+
+    def test_authenticated_image_reads_keep_their_bucket(self) -> None:
+        assert (
+            _get_rate_category(_req("/api/images/img-1", auth="Bearer iris_pat_x"))
+            == "pat"
+        )
+        assert (
+            _get_rate_category(_req("/api/element/abc/images", auth="Bearer eyJ.a.b"))
+            == "general"
         )

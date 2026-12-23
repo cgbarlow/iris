@@ -253,7 +253,7 @@ Tokens inherit the creating user's role, are Argon2id-hashed, and the
 plaintext value is returned exactly once. PATs and JWTs share the
 `Authorization: Bearer …` header so no client changes are needed to
 switch between them. Per-auth-type rate-limit buckets
-(`login` / `refresh` / `anon` / `anon_ai` / `pat` / `general`) ensure
+(`login` / `refresh` / `anon` / `anon_media` / `anon_ai` / `pat` / `general`) ensure
 a busy CLI user can't starve browser traffic.
 
 ### Public HTTP API

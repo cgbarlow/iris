@@ -107,6 +107,12 @@ class AppConfig:
     rate_limit_anon: int = field(
         default_factory=lambda: int(os.environ.get("IRIS_RATE_LIMIT_ANON", "30"))
     )
+    # Anonymous GETs of image bytes and entity image lists (ADR-262). Own
+    # bucket so a page or static-site build that loads many images is not
+    # throttled by, and does not use up, the `anon` bucket. 60 s window.
+    rate_limit_anon_media: int = field(
+        default_factory=lambda: int(os.environ.get("IRIS_RATE_LIMIT_ANON_MEDIA", "300"))
+    )
     # Deployment mode: "sqlite" (default, self-hosted) or "supabase" (Netlify/Supabase cloud)
     db_backend: str = field(
         default_factory=lambda: os.environ.get("IRIS_DB_BACKEND", "sqlite")

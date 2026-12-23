@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
+
+from app.images.entity_attachment_service import ALLOWED_ENTITY_TYPES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,7 +48,17 @@ def _get_client_ip(request: Request) -> str:
     return "unknown"
 
 
-def _get_rate_category(request: Request) -> str:
+# ADR-262: the two anonymous image reads. GET /api/images/{image_id}
+# (ADR-145) serves the bytes; GET /api/{entity_type}/{entity_id}/images
+# (ADR-209) lists an entity's attachments. Nothing else under these paths.
+_ANON_MEDIA_PATHS = re.compile(
+    r"^/api/(?:images/[^/]+|(?:"
+    + "|".join(sorted(ALLOWED_ENTITY_TYPES))
+    + r")/[^/]+/images)$"
+)
+
+
+def _get_rate_category(request: Request) -> str:  # noqa: PLR0911
     """Categorize a request for rate limiting.
 
     Buckets (ADR-123, ADR-127, ADR-129):
@@ -54,6 +67,9 @@ def _get_rate_category(request: Request) -> str:
     - ``refresh`` — POST /api/auth/refresh
     - ``anon_ai`` — anonymous calls that actually invoke an AI provider
       (stricter, 1h window; ADR-123's cost-exposure guardrail)
+    - ``anon_media`` — anonymous GETs of image bytes and of an entity's
+      image list (ADR-262), so a page or static-site build that loads
+      many images does not use up ``anon``
     - ``pat`` — PAT-authenticated calls (Authorization: Bearer iris_pat_...)
     - ``anon`` — other anonymous calls (no Authorization header)
     - ``general`` — JWT-authenticated (or other Bearer) calls
@@ -78,6 +94,8 @@ def _get_rate_category(request: Request) -> str:
     # spend AI provider tokens on an anonymous caller's behalf.
     if is_anon and path.startswith("/api/ai/") and path.endswith("/ask"):
         return "anon_ai"
+    if is_anon and request.method == "GET" and _ANON_MEDIA_PATHS.match(path):
+        return "anon_media"
     if auth.startswith("Bearer iris_pat_"):
         return "pat"
     if is_anon:
@@ -95,6 +113,7 @@ _CATEGORY_WINDOWS: dict[str, int] = {
     "anon_ai": 3600,
     "pat": 60,
     "anon": 60,
+    "anon_media": 60,
 }
 
 
@@ -111,6 +130,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "anon_ai": kwargs.get("anon_ai", 10),
             "pat": kwargs.get("pat", 60),
             "anon": kwargs.get("anon", 30),
+            "anon_media": kwargs.get("anon_media", 300),
         }
 
     async def dispatch(

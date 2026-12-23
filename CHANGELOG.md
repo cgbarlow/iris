@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.53.0] - 2026-12-23
+
+### Added
+
+- **Anonymous image reads have their own rate-limit bucket (ADR-262).**
+  Signed-out `GET /api/images/{image_id}` and
+  `GET /api/{entity_type}/{entity_id}/images` now use an `anon_media` bucket,
+  300 per IP per minute by default (`IRIS_RATE_LIMIT_ANON_MEDIA`). A
+  static-site build or a page that loads many images no longer hits the
+  30-per-minute `anon` limit, and no longer uses it up. Other anonymous
+  requests, and Ask AI, keep their limits.
+
 ## [6.52.5] - 2026-12-23
 
 ### Fixed

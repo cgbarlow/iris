@@ -126,7 +126,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     # Audit middleware per SPEC-007-A (innermost — runs after auth resolves)
     app.add_middleware(AuditMiddleware)
 
-    # Rate limiting middleware per SPEC-005-B + ADR-123 + ADR-127 + ADR-129.
+    # Rate limiting middleware per SPEC-005-B + ADR-123 + ADR-127 + ADR-129
+    # + ADR-262.
     app.add_middleware(
         RateLimitMiddleware,
         login=config.rate_limit_login,
@@ -135,6 +136,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         anon_ai=config.anon_ai_rate_limit,
         pat=config.rate_limit_pat,
         anon=config.rate_limit_anon,
+        anon_media=config.rate_limit_anon_media,
     )
 
     # CORS middleware per SPEC-004-A
